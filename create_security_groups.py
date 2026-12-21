@@ -11,6 +11,8 @@ Each entry names an existing workspace by its scope name (create workspaces in S
 and gets one security group per listed source.
     python create_security_groups.py --config workspaces.json            # dry run
     python create_security_groups.py --config workspaces.json --apply    # create, write output file
+    python create_security_groups.py --config workspaces.json --delete             # dry run: what would be deleted
+    python create_security_groups.py --config workspaces.json --delete --apply     # delete the configured groups
     python create_security_groups.py --list-workspaces                   # read-only: show workspaces
 
 Single-workspace mode:
@@ -153,6 +155,10 @@ def create_group(token: str, scope_name: str, name: str, source_type: str, descr
     return http("POST", f"{AIMS_MGMT}/v1/security-groups", token, body=body, headers=ws_header(scope_name))
 
 
+def delete_group(token: str, scope_name: str, uuid: str) -> tuple:
+    return http("DELETE", f"{AIMS_MGMT}/v1/security-groups/{uuid}", token, headers=ws_header(scope_name))
+
+
 # --------------------------------------------------------------------------- workspaces
 def list_workspaces(token: str) -> list:
     out, offset = [], 0
@@ -237,6 +243,40 @@ def ensure_groups(token, scope, groups, existing, apply):
     return rows
 
 
+def remove_groups(token, scope, groups, existing, apply):
+    """Delete the configured groups from `scope`. A group is deleted only when both its name and its
+    source type match a config entry, and never when it is one of the workspace's 'Default ...' groups.
+    The API only soft-deletes: the group gets is_tombstone=true, and drops out of the listing,
+    but it still exists (GET by uuid returns it). There is no hard-delete call (the SDK has none either)."""
+    wanted = {(g["name"], g["source_type"]) for g in groups}
+    rows = []
+    for g in groups:
+        name, st = g["name"], g["source_type"]
+        row = {"scope_name": scope, "source_type": st, "name": name}
+        match = [e for e in existing if (e.get("name"), e.get("source_type")) == (name, st) and e.get("uuid")]
+        if not match:
+            print(f"  [skip]    {name} ({st}) not found")
+            continue
+        for e in match:
+            uuid = e["uuid"]
+            if name.startswith("Default ") or (name, st) not in wanted:
+                print(f"  [refuse]  {name} ({uuid}): not deleting a Default group")
+                continue
+            if not apply:
+                print(f"  [dry-run] would delete group {name} ({st}) uuid={uuid}")
+                continue
+            status, resp = delete_group(token, scope, uuid)
+            if status not in (200, 202, 204):
+                print(f"  [FAIL]    {name} ({st}) uuid={uuid}: HTTP {status}: {str(resp)[:300]}")
+                rows.append({**row, "uuid": uuid, "action": f"delete failed HTTP {status}"})
+                continue
+            print(f"  [deleted] {name} ({st}) uuid={uuid}")
+            rows.append({**row, "uuid": uuid, "action": "deleted"})
+    if any(r["action"] == "deleted" for r in rows):
+        print("  note: the API soft-deletes (tombstones) groups; if Strata Cloud Manager still shows them, delete them there")
+    return rows
+
+
 def write_results(path: str, rows: list) -> None:
     if path.endswith(".json"):
         with open(path, "w") as f:
@@ -262,13 +302,18 @@ def run_config(token: str, args) -> None:
     for spec in specs:
         scope = spec["scope_name"]
         print(f"\n== workspace {scope}")
-        rows += ensure_groups(token, scope, spec["groups"], list_groups(token, scope), args.apply)
+        existing = list_groups(token, scope)
+        if args.delete:
+            rows += remove_groups(token, scope, spec["groups"], existing, args.apply)
+        else:
+            rows += ensure_groups(token, scope, spec["groups"], existing, args.apply)
 
+    verb = "delete" if args.delete else "create"
     if not args.apply:
-        print("\nDry run only. Re-run with --apply to create the groups and write the output file.")
+        print(f"\nDry run only. Re-run with --apply to {verb} the groups and write the output file.")
         return
     write_results(args.out, rows)
-    if any(r["action"].startswith("failed") for r in rows):
+    if any("failed" in r["action"] for r in rows):
         sys.exit(1)
 
 
@@ -280,9 +325,13 @@ def main():
     ap.add_argument("--prefix", default="", help="name prefix (default: the workspace scope name)")
     ap.add_argument("--source-types", default="",
                     help="comma-separated source types; default = those of the workspace's Default groups")
-    ap.add_argument("--out", default="security_groups.csv", help="output file (.csv or .json)")
+    ap.add_argument("--out", default="",
+                    help="output file (.csv or .json); default security_groups.csv, or deleted_security_groups.csv "
+                         "with --delete")
     ap.add_argument("--workspace", default="", help="override SUPPLY_CHAIN_WORKSPACE_NAME")
     ap.add_argument("--config", default="", help="JSON file of workspaces + sources to create (see workspaces.json)")
+    ap.add_argument("--delete", action="store_true",
+                    help="with --config: delete the configured groups instead of creating them")
     ap.add_argument("--list-workspaces", action="store_true", help="list workspaces (read-only) and exit")
     args = ap.parse_args()
 
@@ -295,6 +344,10 @@ def main():
         for w in ws:
             print(f"  {w.get('name'):<30} {w.get('scope_name'):<36} {w.get('status')}")
         return
+    if not args.out:
+        args.out = "deleted_security_groups.csv" if args.delete else "security_groups.csv"
+    if args.delete and not args.config:
+        sys.exit("--delete only works with --config")
     if args.config:
         return run_config(token, args)
 

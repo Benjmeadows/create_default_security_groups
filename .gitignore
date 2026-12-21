@@ -226,6 +226,8 @@ __marimo__/
 # Script output: real security group UUIDs from your tenant
 security_groups.csv
 security_groups.json
+deleted_security_groups.csv
+deleted_security_groups.json
 
 # Local backups
 *.bak
@@ -240,5 +242,6 @@ workspaces.json
 # Reference material kept locally, not part of the tool
 main.py
 scan_workspace.py
+classroom.py
 *.pdf
 img.png

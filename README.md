@@ -167,6 +167,40 @@ python create_security_groups.py --config workspaces.json --apply --out groups.j
 python create_security_groups.py --config other.json --apply                          # use a different config file
 ```
 
+## Removing the groups
+
+To delete the groups defined in your config, add `--delete`. Like creating, it's a dry run until you add `--apply`.
+
+Preview what would be deleted:
+
+```bash
+python create_security_groups.py --config workspaces.json --delete
+```
+
+```
+== workspace ws_ml_platform_a1b2c3
+  [dry-run] would delete group ml-platform-artifactory (ARTIFACTORY) uuid=...
+  [skip]    ml-platform-gitlab (GITLAB) not found
+  ...
+```
+
+Delete them:
+
+```bash
+python create_security_groups.py --config workspaces.json --delete --apply
+```
+
+The script deletes a group only when both its **name** and its **source type** match an entry in the config. It never deletes:
+
+- groups that aren't in the config
+- a workspace's built-in `Default ...` groups, even if the config names one
+
+The results are written to `deleted_security_groups.csv`, so `security_groups.csv` is left unchanged. To delete only some groups, run `--delete` with a config that lists only those groups, e.g. `--config cleanup.json`.
+
+**Deletes are soft deletes.** The API has no permanent delete, and neither does the SDK's `delete_security_group`. A deleted group is marked `is_tombstone: true` and disappears from the API's group list and from `--list`, but it still exists, and you can still fetch it by UUID. Strata Cloud Manager may keep showing it, without its source. To remove it from Strata Cloud Manager too, delete it there (**AI Security > AI Supply Chain > Configurations > Security Groups**). The script has no way to restore a deleted group.
+
+You can reuse a deleted group's name: running the config again without `--delete` recreates the group under the same name. The new group gets a **new UUID**, so update any `MODEL_SECURITY_GROUP_UUID` that pointed to the old one.
+
 ## Other commands
 
 | Command | Description |
@@ -188,4 +222,6 @@ python create_security_groups.py --config other.json --apply                    
 | `cannot read config ...` | Check that the file exists and is valid JSON. |
 | `listing security groups in ... failed HTTP 403` | Make sure the service account's role in that workspace includes AI Supply Chain Security. |
 | `[FAIL] <group> ... HTTP 4xx` | Read the error message that is printed. Fix the cause and run the script again; groups that were already created are skipped. |
+| `[FAIL] <group> ... uuid=...: HTTP 4xx` (with `--delete`) | Read the error message that is printed. The group may still be in use, or the service account may not have delete permission. Groups that were already deleted show as `not found` on the next run. |
+| `--delete only works with --config` | Add `--config workspaces.json`. |
 | `CERTIFICATE_VERIFY_FAILED` | You're behind a TLS-inspecting proxy. Install `truststore` or set `SSL_CERT_FILE` (see Prerequisites). |
