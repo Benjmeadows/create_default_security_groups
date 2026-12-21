@@ -1,0 +1,31 @@
+{
+  "$help": [
+    "Copy to workspaces.json and replace the scope names with your own (python create_security_groups.py --list-workspaces).",
+    "workspaces: one entry per workspace; the script loops over all of them.",
+    "scope_name: the workspace's Scope Name from SCM > Workspace Management, not its display name.",
+    "group_prefix (optional, default = scope_name): a group without a 'name' is called <group_prefix>-<source>, e.g. data-science-s3.",
+    "sources: \"all\", or a list. Each item is a source name (\"S3\") or an object {\"source\", \"name\", \"description\"} (name/description optional).",
+    "source names: Artifactory, Azure, Google Cloud Storage, GitLab, HuggingFace, S3, Local Disk (or ARTIFACTORY, AZURE, GCS, GITLAB, HUGGING_FACE, S3, LOCAL).",
+    "Groups that already exist (same name in the same workspace) are skipped, so re-running is safe."
+  ],
+  "workspaces": [
+    {
+      "scope_name": "ws_ml_platform_a1b2c3",
+      "group_prefix": "ml-platform",
+      "sources": [
+        { "source": "Artifactory",          "name": "ml-platform-artifactory",  "description": "Models pulled from JFrog Artifactory" },
+        { "source": "Azure",                "name": "ml-platform-azure",        "description": "Models stored in Azure Blob Storage" },
+        { "source": "Google Cloud Storage", "name": "ml-platform-gcs",          "description": "Models stored in Google Cloud Storage" },
+        { "source": "GitLab",               "name": "ml-platform-gitlab",       "description": "Models stored in GitLab repositories" },
+        { "source": "HuggingFace",          "name": "ml-platform-hugging-face", "description": "Models from Hugging Face" },
+        { "source": "S3",                   "name": "ml-platform-s3",           "description": "Models stored in AWS S3" },
+        { "source": "Local Disk",           "name": "ml-platform-local",        "description": "Models scanned from local disk" }
+      ]
+    },
+    {
+      "scope_name": "ws_data_science_d4e5f6",
+      "group_prefix": "data-science",
+      "sources": ["HuggingFace", "S3", "Local Disk"]
+    }
+  ]
+}
