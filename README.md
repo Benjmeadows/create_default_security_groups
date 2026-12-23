@@ -224,4 +224,6 @@ You can reuse a deleted group's name: running the config again without `--delete
 | `[FAIL] <group> ... HTTP 4xx` | Read the error message that is printed. Fix the cause and run the script again; groups that were already created are skipped. |
 | `[FAIL] <group> ... uuid=...: HTTP 4xx` (with `--delete`) | Read the error message that is printed. The group may still be in use, or the service account may not have delete permission. Groups that were already deleted show as `not found` on the next run. |
 | `--delete only works with --config` | Add `--config workspaces.json`. |
+| `[wait] rate limited on ...` | Nothing to do. The API returned HTTP 429, and the script waits as long as the API asks, doubling the wait each time (up to 30s), for up to 6 retries. |
+| `[FAIL] ... HTTP 429` / `RATE_LIMIT_EXCEEDED` | The API was still rate-limiting after every retry. Wait a minute and run the same command again. Groups that were already created are skipped. |
 | `CERTIFICATE_VERIFY_FAILED` | You're behind a TLS-inspecting proxy. Install `truststore` or set `SSL_CERT_FILE` (see Prerequisites). |

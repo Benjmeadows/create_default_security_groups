@@ -27,7 +27,10 @@ import argparse
 import csv
 import json
 import os
+import random
+import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -91,8 +94,27 @@ def env(name: str) -> str:
 
 
 # --------------------------------------------------------------------------- http
+RATE_LIMIT_RETRIES = 6      # retries after an HTTP 429 before giving up
+RATE_LIMIT_MAX_WAIT = 30.0  # seconds; cap on a single wait
+
+
+def rate_limit_wait(headers, raw: str, attempt: int) -> float:
+    """Seconds to wait after a 429: the Retry-After header, else the 'try again after N seconds' in the
+    message, else exponential backoff. Grows with each attempt and gets a little jitter, so parallel runs
+    don't retry in lockstep."""
+    hint = None
+    try:
+        hint = float((headers or {}).get("Retry-After") or "")
+    except ValueError:
+        m = re.search(r"after\s+([\d.]+)\s*sec", raw or "")
+        hint = float(m.group(1)) if m else None
+    base = hint if hint is not None else 1.0
+    return min(RATE_LIMIT_MAX_WAIT, base * (2 ** attempt)) + random.uniform(0, 0.5)
+
+
 def http(method: str, url: str, token: str = None, body=None, headers=None, form=None):
-    """Returns (status, parsed_json_or_text)."""
+    """Returns (status, parsed_json_or_text). An HTTP 429 (rate limited) is retried after the wait the API
+    asks for; the request was rejected, not processed, so retrying a POST cannot create a duplicate."""
     h = {"Accept": "application/json"}
     data = None
     if form is not None:
@@ -104,12 +126,20 @@ def http(method: str, url: str, token: str = None, body=None, headers=None, form
     if token:
         h["Authorization"] = f"Bearer {token}"
     h.update(headers or {})
-    r = urllib.request.Request(url, data=data, headers=h, method=method)
-    try:
-        with urllib.request.urlopen(r, timeout=60) as resp:
-            status, raw = resp.status, resp.read().decode()
-    except urllib.error.HTTPError as e:
-        status, raw = e.code, e.read().decode(errors="replace")
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        r = urllib.request.Request(url, data=data, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                status, raw = resp.status, resp.read().decode()
+        except urllib.error.HTTPError as e:
+            status, raw = e.code, e.read().decode(errors="replace")
+            if status == 429 and attempt < RATE_LIMIT_RETRIES:
+                wait = rate_limit_wait(e.headers, raw, attempt)
+                print(f"  [wait]    rate limited on {method} {urllib.parse.urlparse(url).path}; "
+                      f"retrying in {wait:.1f}s ({attempt + 1}/{RATE_LIMIT_RETRIES})")
+                time.sleep(wait)
+                continue
+        break
     try:
         return status, json.loads(raw) if raw else None
     except ValueError:
